@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tiny RPG — одностраничная RPG</title>
+  <style>
+    :root{--bg:#0f1724;--card:#0b1220;--accent:#ffd166;--muted:#9fb0c8}
+    *{box-sizing:border-box}
+    body{margin:0;font-family:Inter,Helvetica,Arial;background:linear-gradient(180deg,#071022 0%,var(--bg) 100%);color:#e6eef6;padding:18px}
+    .container{display:grid;grid-template-columns:520px 320px;gap:18px;max-width:960px;margin:0 auto}
+    .card{background:linear-gradient(180deg,rgba(255,255,255,0.02),rgba(255,255,255,0.01));padding:14px;border-radius:12px;box-shadow:0 10px 30px rgba(2,6,23,.6)}
+    #viewport{width:100%;height:420px;background:#061021;border-radius:10px;display:block;position:relative;overflow:hidden}
+    .hud{display:flex;justify-content:space-between;align-items:center;margin-top:10px}
+    .btn{padding:8px 12px;border-radius:8px;background:var(--accent);color:#081226;font-weight:700;cursor:pointer;border:none}
+    .log{height:180px;overflow:auto;background:rgba(255,255,255,0.02);padding:8px;border-radius:8px;font-size:13px}
+    .stat{display:flex;gap:8px;align-items:center}
+    .stat .val{font-weight:700;margin-left:6px}
+    .center{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%}
+    .row{display:flex;gap:8px;align-items:center}
+    .title{font-size:18px;margin:0 0 6px}
+    .small{font-size:13px;color:var(--muted)}
+    .map{position:relative;width:100%;height:100%;background-image:linear-gradient( rgba(255,255,255,0.01), rgba(255,255,255,0.01) );display:grid;grid-template-columns:repeat(16,1fr);grid-template-rows:repeat(12,1fr);gap:0}
+    .cell{border:0.5px solid rgba(255,255,255,0.02);position:relative}
+    .entity{position:absolute;width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:12px}
+    .player{background:linear-gradient(180deg,#58a6ff,#2b6df6);border-radius:6px;padding:2px 4px}
+    .enemy{background:linear-gradient(180deg,#ff7b7b,#ff4b4b);border-radius:6px;padding:2px 4px}
+    .item{background:linear-gradient(180deg,#b8ffb0,#7cf29a);border-radius:6px;padding:2px 4px}
+    .controls{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin-top:8px}
+    .inventory{display:flex;flex-direction:column;gap:6px;margin-top:8px}
+    .inv-item{padding:8px;border-radius:8px;background:rgba(255,255,255,0.02);display:flex;justify-content:space-between;align-items:center}
+    footer{margin-top:10px;font-size:12px;color:var(--muted)}
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="card">
+      <h1 class="title">Tiny RPG — исследуй и сражайся</h1>
+      <div id="viewport">
+        <div id="map" class="map"></div>
+      </div>
+      <div class="hud">
+        <div class="stat">HP: <span id="hp" class="val">10</span></div>
+        <div class="stat">LVL: <span id="lvl" class="val">1</span></div>
+        <div class="stat">XP: <span id="xp" class="val">0</span></div>
+        <button id="newGame" class="btn">Новая игра</button>
+      </div>
+      <div style="margin-top:10px;display:flex;gap:10px;align-items:center">
+        <div class="controls">
+          <button id="up" class="btn">↑</button>
+          <button id="left" class="btn">←</button>
+          <button id="right" class="btn">→</button>
+          <div></div>
+          <button id="down" class="btn">↓</button>
+          <div></div>
+        </div>
+        <div style="flex:1">
+          <div class="small">Клавиши: W/A/S/D или стрелки — движение. Пробел — взаимодействие / атака.</div>
+        </div>
+      </div>
+      <div style="margin-top:10px">
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2 class="title">Статистика и инвентарь</h2>
+      <div class="small">Игрок</div>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:8px">
+        <div style="flex:1">
+          <div>Имя: <strong id="name">Hero</strong></div>
+          <div>Сила: <span id="str">3</span></div>
+          <div>Защита: <span id="def">1</span></div>
+        </div>
+        <div style="text-align:right">
+          <div>Золото: <span id="gold">0</span></div>
+          <div>Здоровье: <span id="hp-max">10</span></div>
+        </div>
+      </div>
+
+      <h3 style="margin-top:12px">Инвентарь</h3>
+      <div class="inventory" id="inventory"></div>
+
+      <h3 style="margin-top:12px">Действия</h3>
+      <div style="display:flex;gap:8px">
+        <button id="rest" class="btn">Перекусить (+HP)</button>
+        <button id="shop" class="btn">Магазин</button>
+      </div>
+
+      <footer>Нажимай на врагов или используй пробел для атаки. Игра простая — можно расширить классы, скиллы, эпики.</footer>
+    </div>
+  </div>
+
+  <script>
+    // Простая RPG на сетке 16x12
+    const COLS = 16, ROWS = 12;
+    const mapEl = document.getElementById('map');
+    const logEl = document.getElementById('log');
+    const inventoryEl = document.getElementById('inventory');
+
+    let state = null;
+
+    function log(txt){
+      const p = document.createElement('div'); p.textContent = txt; logEl.prepend(p);
+    }
+
+    function createMap(){
+      mapEl.innerHTML = '';
+      for(let r=0;r<ROWS;r++){
+        for(let c=0;c<COLS;c++){
+          const cell = document.createElement('div');
+          cell.className = 'cell';
+          cell.dataset.r = r; cell.dataset.c = c;
+          mapEl.appendChild(cell);
+        }
+      }
+    }
+
+    function cellAt(r,c){
+      return mapEl.querySelector(`.cell[data-r='${r}'][data-c='${c}']`);
+    }
+
+    function placeEntity(r,c,htmlClass,txt){
+      const cell = cellAt(r,c);
+      cell.innerHTML = `<div class="entity ${htmlClass}">${txt}</div>`;
+    }
+
+    function clearCell(r,c){
+      const cell = cellAt(r,c); if(cell) cell.innerHTML='';
+    }
+
+    function newGame(){
+      state = {
+        player: {r: Math.floor(ROWS/2), c: Math.floor(COLS/2), hp:10, hpMax:10, str:3, def:1, lvl:1, xp:0, gold:0, inv:[]},
+        enemies: [],
+        items: []
+      };
+      document.getElementById('hp').textContent = state.player.hp;
+      document.getElementById('hp-max').textContent = state.player.hpMax;
+      document.getElementById('lvl').textContent = state.player.lvl;
+      document.getElementById('xp').textContent = state.player.xp;
+      document.getElementById('gold').textContent = state.player.gold;
+      createMap();
+      spawnRandom(6);
+      spawnItems(4);
+      renderAll();
+      log('Начинаем новое приключение!');
+      refreshInventory();
+    }
+
+    function spawnRandom(count){
+      for(let i=0;i<count;i++){
+        placeRandomEnemy();
+      }
+    }
+
+    function spawnItems(count){
+      for(let i=0;i<count;i++){
+        const pos = randomEmpty();
+        if(!pos) break;
+        state.items.push({r:pos.r,c:pos.c,type:'potion'});
+      }
+    }
+
+    function placeRandomEnemy(){
+      const pos = randomEmpty(); if(!pos) return;
+      const enemy = {r:pos.r,c:pos.c,hp:5,atk:2,def:0,xp:5,gold:3};
+      state.enemies.push(enemy);
+    }
+
+    function randomEmpty(){
+      for(let tries=0;tries<100;tries++){
+        const r = Math.floor(Math.random()*ROWS);
+        const c = Math.floor(Math.random()*COLS);
+        if(r===state.player.r && c===state.player.c) continue;
+        if(state.enemies.some(e=>e.r===r && e.c===c)) continue;
+        if(state.items.some(it=>it.r===r && it.c===c)) continue;
+        return {r,c};
+      }
+      return null;
+    }
+
+    function renderAll(){
+      // clear
+      for(let r=0;r<ROWS;r++) for(let c=0;c<COLS;c++) clearCell(r,c);
+      // items
+      state.items.forEach(it=> placeEntity(it.r,it.c,'item','🍷'));
+      // enemies
+      state.enemies.forEach(en=> placeEntity(en.r,en.c,'enemy','👾'));
+      // player
+      placeEntity(state.player.r,state.player.c,'player','🙂');
+      // update HUD
+      document.getElementById('hp').textContent = state.player.hp;
+      document.getElementById('lvl').textContent = state.player.lvl;
+      document.getElementById('xp').textContent = state.player.xp;
+      document.getElementById('gold').textContent = state.player.gold;
+    }
+
+    function movePlayer(dr,dc){
+      const nr = state.player.r + dr;
+      const nc = state.player.c + dc;
+      if(nr<0||nr>=ROWS||nc<0||nc>=COLS) { log('Нельзя идти туда — граница карты.'); return }
+      // check enemy
+      const enemy = state.enemies.find(e=>e.r===nr && e.c===nc);
+      if(enemy){
+        combat(enemy);
+        return;
+      }
+      // check item
+      const itemIndex = state.items.findIndex(it=>it.r===nr && it.c===nc);
+      if(itemIndex!==-1){
+        const it = state.items.splice(itemIndex,1)[0];
+        pickItem(it);
+      }
+      state.player.r = nr; state.player.c = nc;
+      renderAll();
+    }
+
+    function pickItem(it){
+      if(it.type==='potion'){
+        state.player.inv.push({type:'potion',name:'Малое зелье',hp:5});
+        log('Нашёл маленькое зелье!');
+        refreshInventory();
+      }
+    }
+
+    function combat(enemy){
+      // player attacks first
+      const dmg = Math.max(1, state.player.str - enemy.def);
+      enemy.hp -= dmg;
+      log(`Ты ударил врага за ${dmg} HP.`);
+      if(enemy.hp<=0){
+        // kill
+        state.enemies = state.enemies.filter(e=>e!==enemy);
+        state.player.xp += enemy.xp; state.player.gold += enemy.gold;
+        log(`Враг повержен! +${enemy.xp} XP, +${enemy.gold} золота.`);
+        checkLevelUp();
+        renderAll();
+        return;
+      }
+      // enemy retaliates
+      const edmg = Math.max(1, enemy.atk - state.player.def);
+      state.player.hp -= edmg;
+      log(`Враг ответил и нанёс ${edmg} урона.`);
+      if(state.player.hp<=0){
+        state.player.hp = 0; renderAll();
+        log('Ты пал в бою... Нажми "Новая игра" чтобы начать заново.');
+      }
+      renderAll();
+    }
+
+    function checkLevelUp(){
+      const needed = state.player.lvl * 10;
+      if(state.player.xp >= needed){
+        state.player.xp -= needed; state.player.lvl++; state.player.str++; state.player.hp = state.player.hpMax = state.player.hpMax + 2;
+        log(`Поздравляем! Ты достиг уровня ${state.player.lvl}. Статус увеличен.`);
+      }
+      document.getElementById('xp').textContent = state.player.xp;
+      document.getElementById('lvl').textContent = state.player.lvl;
+      document.getElementById('hp-max').textContent = state.player.hpMax;
+    }
+
+    function refreshInventory(){
+      inventoryEl.innerHTML = '';
+      state.player.inv.forEach((it,idx)=>{
+        const div = document.createElement('div'); div.className='inv-item';
+        div.innerHTML = `<div>${it.name}</div><div><button class='btn' data-idx='${idx}'>Использовать</button></div>`;
+        inventoryEl.appendChild(div);
+      });
+      // attach handlers
+      inventoryEl.querySelectorAll('button').forEach(b=>b.addEventListener('click', ()=>{
+        const i = parseInt(b.dataset.idx);
+        useItem(i);
+      }));
+    }
+
+    function useItem(idx){
+      const it = state.player.inv[idx];
+      if(!it) return;
+      if(it.type==='potion'){
+        state.player.hp = Math.min(state.player.hpMax, state.player.hp + it.hp);
+        state.player.inv.splice(idx,1);
+        log(`Выпито ${it.name}. +${it.hp} HP.`);
+        refreshInventory(); renderAll();
+      }
+    }
+
+    // simple AI: enemies move randomly every second
+    setInterval(()=>{
+      if(!state) return;
+      state.enemies.forEach(e=>{
+        const dir = Math.floor(Math.random()*4);
+        const dr = [ -1,1,0,0 ][dir];
+        const dc = [ 0,0,-1,1 ][dir];
+        const nr = e.r + dr, nc = e.c + dc;
+        if(nr<0||nr>=ROWS||nc<0||nc>=COLS) return;
+        if(nr===state.player.r && nc===state.player.c){
+          // enemy attacks player
+          const dmg = Math.max(1, e.atk - state.player.def);
+          state.player.hp -= dmg;
+          log(`Враг атаковал тебя за ${dmg} HP.`);
+          if(state.player.hp<=0){ state.player.hp = 0; log('Ты пал в бою...'); }
+          renderAll();
+          return;
+        }
+        // avoid collision with other enemies
+        if(state.enemies.some(o=>o!==e && o.r===nr && o.c===nc)) return;
+        // avoid items
+        if(state.items.some(it=>it.r===nr && it.c===nc)) return;
+        e.r = nr; e.c = nc;
+      });
+      renderAll();
+    },1000);
+
+    // input handlers
+    document.getElementById('up').addEventListener('click', ()=>movePlayer(-1,0));
+    document.getElementById('down').addEventListener('click', ()=>movePlayer(1,0));
+    document.getElementById('left').addEventListener('click', ()=>movePlayer(0,-1));
+    document.getElementById('right').addEventListener('click', ()=>movePlayer(0,1));
+    document.getElementById('newGame').addEventListener('click', newGame);
+    document.getElementById('rest').addEventListener('click', ()=>{
+      if(state.player.gold>=2){ state.player.gold-=2; state.player.hp = Math.min(state.player.hpMax, state.player.hp+4); log('Ты подкрепился (+4 HP).'); renderAll(); document.getElementById('gold').textContent = state.player.gold; }
+      else log('Недостаточно золота для отдыха (2).');
+    });
+    document.getElementById('shop').addEventListener('click', ()=>{
+      if(state.player.gold>=5){ state.player.gold-=5; state.player.inv.push({type:'potion',name:'Малое зелье',hp:5}); log('Куплено малое зелье.'); refreshInventory(); document.getElementById('gold').textContent = state.player.gold; }
+      else log('В магазине мало денег (нужно 5).');
+    });
+
+    window.addEventListener('keydown', (e)=>{
+      if(!state) return;
+      const key = e.key.toLowerCase();
+      if(key==='w' || e.key==='ArrowUp') movePlayer(-1,0);
+      if(key==='s' || e.key==='ArrowDown') movePlayer(1,0);
+      if(key==='a' || e.key==='ArrowLeft') movePlayer(0,-1);
+      if(key==='d' || e.key==='ArrowRight') movePlayer(0,1);
+      if(e.code==='Space'){
+        // interact: attack adjacent enemy if exists, else do nothing
+        const dirs = [[-1,0],[1,0],[0,-1],[0,1]];
+        for(const [dr,dc] of dirs){
+          const en = state.enemies.find(en=>en.r===state.player.r+dr && en.c===state.player.c+dc);
+          if(en){ combat(en); break; }
+        }
+      }
+    });
+
+    // click on map: if clicking enemy -> attack; clicking item -> pick
+    mapEl.addEventListener('click', (ev)=>{
+      const cell = ev.target.closest('.cell'); if(!cell) return;
+      const r = parseInt(cell.dataset.r), c = parseInt(cell.dataset.c);
+      // if adjacent enemy -> attack
+      const en = state.enemies.find(e=>e.r===r && e.c===c);
+      if(en){
+        // if adjacent, attack; else move towards
+        const dist = Math.abs(state.player.r - r) + Math.abs(state.player.c - c);
+        if(dist===1) combat(en);
+        else moveTowards(r,c);
+        return;
+      }
+      const itIndex = state.items.findIndex(it=>it.r===r && it.c===c);
+      if(itIndex!==-1){
+        // move to item
+        moveTowards(r,c);
+        return;
+      }
+      // otherwise move
+      moveTowards(r,c);
+    });
+
+    function moveTowards(r,c){
+      const dr = r - state.player.r; const dc = c - state.player.c;
+      if(Math.abs(dr) > Math.abs(dc)) movePlayer(Math.sign(dr),0);
+      else if(dc!==0) movePlayer(0,Math.sign(dc));
+    }
+
+    // initialize
+    createMap(); newGame();
+  </script>
+</body>
+</html>
